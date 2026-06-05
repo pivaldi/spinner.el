@@ -271,6 +271,17 @@ stop the SPINNER's timer."
 
 
 ;;; The main functions
+(defun spinner--mode-line-contains-p (construct)
+  "Return non-nil if CONSTRUCT references the spinner mode-line element.
+CONSTRUCT is a mode-line construct, typically the value of
+`mode-line-process'.  It is searched recursively, so the spinner is
+still found when another mode has nested it inside a sublist."
+  (cond
+   ((eq construct 'spinner--mode-line-construct) t)
+   ((consp construct)
+    (or (spinner--mode-line-contains-p (car construct))
+        (spinner--mode-line-contains-p (cdr construct))))))
+
 ;;;###autoload
 (defun spinner-start (&optional type-or-object fps delay)
   "Start a mode-line spinner of given TYPE-OR-OBJECT.
@@ -303,11 +314,23 @@ this time, in which case it won't display at all."
       (setq spinner-current (make-spinner type-or-object (current-buffer) fps delay)))
     (setq type-or-object spinner-current)
     ;; Maybe add to mode-line.
-    (unless (and (listp mode-line-process)
-                 (memq 'spinner--mode-line-construct mode-line-process))
+    (unless (spinner--mode-line-contains-p mode-line-process)
       (setq mode-line-process
-            (list (or mode-line-process "")
-                  'spinner--mode-line-construct))))
+            (if (and (listp mode-line-process)
+                     (or (stringp (car mode-line-process))
+                         (consp (car mode-line-process))))
+                ;; Already a list of constructs: append as a sibling instead
+                ;; of nesting the existing format.  Nesting it (the previous
+                ;; behaviour) broke flat `memq' membership tests run by other
+                ;; modes -- and by spinner itself, once another mode nested us
+                ;; in turn.
+                (append mode-line-process (list 'spinner--mode-line-construct))
+              ;; A string, or a single special construct (`:eval',
+              ;; `:propertize', a conditional `(SYMBOL THEN ELSE)', or padding
+              ;; `(INTEGER REST...)'): wrap it so the result is a valid list of
+              ;; constructs without corrupting that form.
+              (list (or mode-line-process "")
+                    'spinner--mode-line-construct)))))
 
   ;; Create timer.
   (when fps (setf (spinner--fps type-or-object) fps))
