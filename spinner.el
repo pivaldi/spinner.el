@@ -95,6 +95,24 @@
 ;;
 ;;   This will use the `moon' spinner, but you can use any of the names
 ;;   defined in the `spinner-types' variable or even define your own.
+;;
+;;
+;; 2 Extra options
+;; ═══════════════
+;;
+;;   Both `spinner-start' and `spinner-create' take extra options to
+;;   configure the spinner:
+;;
+;;   • FPS: Frames to display per second.  Defaults to
+;;     `spinner-frames-per-second'.
+;;   • DELAY: After starting, the spinner stays hidden for this many
+;;     seconds.
+;;   • HELP-ECHO: A tooltip shown when the mouse hovers over the
+;;     spinner.  Either a string, or a function of the form
+;;     expected by the `help-echo' text property.  At
+;;     `spinner-start', a non-nil value overrides the tooltip the
+;;     spinner was created with; omitting it leaves that tooltip
+;;     unchanged.
 
 
 ;;; Code:
@@ -180,7 +198,7 @@ own spinner animations."
 (cl-defstruct (spinner
                (:copier nil)
                (:conc-name spinner--)
-               (:constructor make-spinner (&optional type buffer-local frames-per-second delay-before-start)))
+               (:constructor make-spinner (&optional type buffer-local frames-per-second delay-before-start help-echo-spec)))
   (frames (spinner--type-to-frames type))
   (counter 0)
   (fps (or frames-per-second spinner-frames-per-second))
@@ -190,10 +208,11 @@ own spinner animations."
             (if (bufferp buffer-local)
                 buffer-local
               (current-buffer))))
-  (delay (or delay-before-start 0)))
+  (delay (or delay-before-start 0))
+  (help-echo help-echo-spec))
 
 ;;;###autoload
-(defun spinner-create (&optional type buffer-local fps delay)
+(defun spinner-create (&optional type buffer-local fps delay help-echo)
   "Create a spinner of the given TYPE.
 The possible TYPEs are described in `spinner--type-to-frames'.
 
@@ -211,20 +230,32 @@ current buffer.  If BUFFER-LOCAL was set at creation time, then
 the spinner is stopped, the timer is deactivated.
 
 DELAY, if given, is the number of seconds to wait after starting
-the spinner before actually displaying it. It is safe to cancel
+the spinner before actually displaying it.  It is safe to cancel
 the spinner before this time, in which case it won't display at
-all."
-  (make-spinner type buffer-local fps delay))
+all.
+
+HELP-ECHO, if given, is shown as a tooltip when the mouse hovers
+over the spinner.  It is a string, or a function of the form
+expected by the `help-echo' text property."
+  (make-spinner type buffer-local fps delay help-echo))
 
 (defun spinner-print (spinner)
   "Return a string of the current frame of SPINNER.
 If SPINNER is nil, just return nil.
 Designed to be used in the mode-line with:
-    (:eval (spinner-print some-spinner))"
+    (:eval (spinner-print some-spinner))
+
+If SPINNER has a help-echo (see `spinner-create'), the returned
+string is propertized with it, so hovering the mouse over the
+spinner shows a tooltip."
   (when (and spinner (spinner--active-p spinner))
     (let ((frame (spinner--counter spinner)))
       (when (>= frame 0)
-        (elt (spinner--frames spinner) frame)))))
+        (let ((string (elt (spinner--frames spinner) frame))
+              (help-echo (spinner--help-echo spinner)))
+          (if help-echo
+              (propertize string 'help-echo help-echo)
+            string))))))
 
 (defun spinner--timer-function (spinner)
   "Function called to update SPINNER.
@@ -271,8 +302,19 @@ stop the SPINNER's timer."
 
 
 ;;; The main functions
+(defun spinner--mode-line-contains-p (construct)
+  "Return non-nil if CONSTRUCT references the spinner mode-line element.
+CONSTRUCT is a mode-line construct, typically the value of
+`mode-line-process'.  It is searched recursively, so the spinner is
+still found when another mode has nested it inside a sublist."
+  (cond
+   ((eq construct 'spinner--mode-line-construct) t)
+   ((consp construct)
+    (or (spinner--mode-line-contains-p (car construct))
+        (spinner--mode-line-contains-p (cdr construct))))))
+
 ;;;###autoload
-(defun spinner-start (&optional type-or-object fps delay)
+(defun spinner-start (&optional type-or-object fps delay help-echo)
   "Start a mode-line spinner of given TYPE-OR-OBJECT.
 If TYPE-OR-OBJECT is an object created with `make-spinner',
 simply activate it.  This method is designed for minor modes, so
@@ -294,24 +336,43 @@ FPS, if given, is the number of desired frames per second.
 Default is `spinner-frames-per-second'.
 
 DELAY, if given, is the number of seconds to wait until actually
-displaying the spinner. It is safe to cancel the spinner before
-this time, in which case it won't display at all."
+displaying the spinner.  It is safe to cancel the spinner before
+this time, in which case it won't display at all.
+
+HELP-ECHO, if given, is shown as a tooltip when the mouse hovers
+over the spinner.  It is a string, or a function of the form
+expected by the `help-echo' text property.  A non-nil HELP-ECHO
+overrides any tooltip the spinner was created with; omitting it
+leaves that tooltip unchanged."
   (unless (spinner-p type-or-object)
     ;; Choose type.
     (if (spinner-p spinner-current)
         (setf (spinner--frames spinner-current) (spinner--type-to-frames type-or-object))
-      (setq spinner-current (make-spinner type-or-object (current-buffer) fps delay)))
+      (setq spinner-current (make-spinner type-or-object (current-buffer) fps delay help-echo)))
     (setq type-or-object spinner-current)
     ;; Maybe add to mode-line.
-    (unless (and (listp mode-line-process)
-                 (memq 'spinner--mode-line-construct mode-line-process))
+    (unless (spinner--mode-line-contains-p mode-line-process)
       (setq mode-line-process
-            (list (or mode-line-process "")
-                  'spinner--mode-line-construct))))
+            (if (and (listp mode-line-process)
+                     (or (stringp (car mode-line-process))
+                         (consp (car mode-line-process))))
+                ;; Already a list of constructs: append as a sibling instead
+                ;; of nesting the existing format.  Nesting it (the previous
+                ;; behaviour) broke flat `memq' membership tests run by other
+                ;; modes -- and by spinner itself, once another mode nested us
+                ;; in turn.
+                (append mode-line-process (list 'spinner--mode-line-construct))
+              ;; A string, or a single special construct (`:eval',
+              ;; `:propertize', a conditional `(SYMBOL THEN ELSE)', or padding
+              ;; `(INTEGER REST...)'): wrap it so the result is a valid list of
+              ;; constructs without corrupting that form.
+              (list (or mode-line-process "")
+                    'spinner--mode-line-construct)))))
 
   ;; Create timer.
   (when fps (setf (spinner--fps type-or-object) fps))
   (when delay (setf (spinner--delay type-or-object) delay))
+  (when help-echo (setf (spinner--help-echo type-or-object) help-echo))
   (spinner--start-timer type-or-object))
 
 (defun spinner-start-print (spinner)
