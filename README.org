@@ -74,3 +74,4 @@ Both ~spinner-start~ and ~spinner-create~ take extra options to configure the sp
 
 - ~FPS~: The number of frames to display per second. Defaults to ~spinner-frames-per-second~.
 - ~DELAY~: After starting a spinner, it still won’t be displayed for this many seconds.
+- ~HELP-ECHO~: A tooltip shown when the mouse hovers over the spinner. Either a string, or a function of the form expected by the ~help-echo~ text property. At ~spinner-start~, a non-nil value overrides the tooltip the spinner was created with; omitting it leaves that tooltip unchanged.

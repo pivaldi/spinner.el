@@ -130,5 +130,70 @@ must detect it and leave `mode-line-process' untouched."
                    (list (list "a" 'spinner--mode-line-construct)
                          'foo-construct)))))
 
+;;; help-echo: storage on the object.
+
+(ert-deftest spinner-test-create-stores-help-echo ()
+  "`spinner-create' stores its HELP-ECHO argument on the spinner."
+  (should (equal (spinner--help-echo (spinner-create 'moon nil nil nil "hi"))
+                 "hi")))
+
+(ert-deftest spinner-test-create-defaults-help-echo-nil ()
+  "Without a HELP-ECHO argument, the help-echo field defaults to nil."
+  (should-not (spinner--help-echo (spinner-create 'moon))))
+
+;;; help-echo: rendering in spinner-print.
+
+(ert-deftest spinner-test-print-applies-help-echo ()
+  "`spinner-print' propertizes the current frame with the spinner's help-echo."
+  (let ((s (spinner-create 'moon nil nil nil "Working")))
+    (setf (spinner--active-p s) t
+          (spinner--counter s) 0)
+    (let ((printed (spinner-print s)))
+      (should (stringp printed))
+      (should (equal (get-text-property 0 'help-echo printed) "Working")))))
+
+(ert-deftest spinner-test-print-without-help-echo-has-no-property ()
+  "Without a help-echo, `spinner-print' returns a string lacking the property.
+This also guards against mutating the shared `spinner-types' frame strings."
+  (let ((s (spinner-create 'moon)))
+    (setf (spinner--active-p s) t
+          (spinner--counter s) 0)
+    (let ((printed (spinner-print s)))
+      (should (stringp printed))
+      (should-not (get-text-property 0 'help-echo printed)))))
+
+(ert-deftest spinner-test-print-during-delay-returns-nil ()
+  "While the delay counter is negative, `spinner-print' still returns nil."
+  (let ((s (spinner-create 'moon nil nil nil "Working")))
+    (setf (spinner--active-p s) t
+          (spinner--counter s) -1)
+    (should-not (spinner-print s))))
+
+;;; help-echo: spinner-start wiring and precedence.
+
+(ert-deftest spinner-test-start-quick-path-sets-help-echo ()
+  "`spinner-start' with a TYPE stores HELP-ECHO on the buffer's spinner."
+  (spinner-test--with-mode-line nil
+    (spinner-start 'moon nil nil "Fetching")
+    (should (equal (spinner--help-echo spinner-current) "Fetching"))))
+
+(ert-deftest spinner-test-start-overrides-created-help-echo ()
+  "A non-nil HELP-ECHO at `spinner-start' overrides the create-time value."
+  (let ((s (spinner-create 'moon nil nil nil "created")))
+    (unwind-protect
+        (progn
+          (spinner-start s nil nil "started")
+          (should (equal (spinner--help-echo s) "started")))
+      (spinner-stop s))))
+
+(ert-deftest spinner-test-start-omitting-help-echo-preserves ()
+  "Omitting HELP-ECHO at `spinner-start' leaves the create-time value intact."
+  (let ((s (spinner-create 'moon nil nil nil "created")))
+    (unwind-protect
+        (progn
+          (spinner-start s)
+          (should (equal (spinner--help-echo s) "created")))
+      (spinner-stop s))))
+
 (provide 'spinner-test)
 ;;; spinner-test.el ends here
